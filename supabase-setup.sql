@@ -89,6 +89,30 @@ create table if not exists public.product_supply (
   cost numeric(8,2)
 );
 
+-- ---------- SanMar products the admin has looked up (one row per style, color and size) ----------
+create table if not exists public.sanmar_catalog (
+  unique_key text primary key,
+  style text not null,
+  color text not null default '',
+  catalog_color text not null default '',
+  size text not null default '',
+  size_index int,
+  inventory_key text,
+  title text not null default '',
+  brand text not null default '',
+  status text not null default '',
+  piece_price numeric(8,2),
+  case_price numeric(8,2),
+  sale_price numeric(8,2),
+  my_price numeric(8,2),
+  image_url text,
+  swatch_url text,
+  front_model_url text,
+  front_flat_url text,
+  updated_at timestamptz not null default now()
+);
+create index if not exists sanmar_catalog_style_idx on public.sanmar_catalog(style, color);
+
 -- ---------- Orders ----------
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -131,6 +155,7 @@ alter table public.admins enable row level security;
 alter table public.stores enable row level security;
 alter table public.products enable row level security;
 alter table public.product_supply enable row level security;
+alter table public.sanmar_catalog enable row level security;
 alter table public.orders enable row level security;
 alter table public.order_items enable row level security;
 
@@ -150,6 +175,8 @@ create policy "admins manage products" on public.products
 
 create policy "admins manage supply" on public.product_supply
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy "admins manage sanmar catalog" on public.sanmar_catalog
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 create policy "admins manage orders" on public.orders
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
@@ -158,10 +185,10 @@ create policy "admins manage order items" on public.order_items
 
 grant usage on schema public to anon, authenticated;
 grant select on public.stores, public.products to anon;
-grant select, insert, update, delete on public.stores, public.products, public.product_supply,
+grant select, insert, update, delete on public.stores, public.products, public.product_supply, public.sanmar_catalog,
   public.orders, public.order_items to authenticated;
 grant select on public.admins to authenticated;
-revoke all on public.product_supply, public.orders, public.order_items, public.admins from anon;
+revoke all on public.product_supply, public.sanmar_catalog, public.orders, public.order_items, public.admins from anon;
 
 -- ---------- Placing an order (prices are always worked out here, never trusted from the browser) ----------
 create or replace function public.place_order(p jsonb) returns jsonb

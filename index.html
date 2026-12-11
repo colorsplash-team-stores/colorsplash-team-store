@@ -192,7 +192,7 @@ tr.total td{font-weight:600}
 
 <script>
 const YOUTH=["YXS","YS","YM","YL","YXL"], ADULT=["AS","AM","AL","AXL","A2XL","A3XL"];
-const S={side:{},orderList:[],session:null,canEdit:false,stores:[],orders:[],loaded:false,offline:false,
+const S={side:{},sanmar:{},orderList:[],session:null,canEdit:false,stores:[],orders:[],loaded:false,offline:false,
   view:"shop",storeId:null,adminStore:null,editing:null,cart:[],checkout:false,sel:{},done:null,writeBlocked:false};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -596,13 +596,39 @@ function renderEditor(){
     ${f("pr-sty-"+i,"Style #",p.sanmarStyle||"","text",`placeholder="${(p.supplier||"sanmar")==="sanmar"?"PC54":"Style #"}" autocapitalize="characters"`)}
     ${f("pr-scol-"+i,"Color",p.sanmarColor||"","text",'placeholder="Navy"')}
     ${f("pr-cost-"+i,"Your cost each",p.cost||"","number",'min="0" step="0.01" placeholder="3.98"')}
-  </div>${(p.supplier||"sanmar")==="champro"?`<div class="note">Champro doesn't share product photos or prices, so add your cost here and a sample photo above.</div>`:""}${Number(p.cost)>0?`<div class="note">Profit per piece before decoration: <strong>${money(Number(p.price)-Number(p.cost))}</strong> on your ${money(p.price)} price</div>`:""}</div><div class="checks"><label><input type="checkbox" id="pr-y-${i}" ${p.youth?"checked":""}> Youth sizes</label><label><input type="checkbox" id="pr-a-${i}" ${p.adult?"checked":""}> Adult sizes</label><label><input type="checkbox" id="pr-p-${i}" ${p.personalize?"checked":""}> Name &amp; number</label></div>
+  </div>${(p.supplier||"sanmar")==="sanmar"?sanmarBox(p,i):""}${(p.supplier||"sanmar")==="champro"?`<div class="note">Champro doesn't share product photos or prices, so add your cost here and a sample photo above.</div>`:""}${Number(p.cost)>0?`<div class="note">Profit per piece before decoration: <strong>${money(Number(p.price)-Number(p.cost))}</strong> on your ${money(p.price)} price</div>`:""}</div><div class="checks"><label><input type="checkbox" id="pr-y-${i}" ${p.youth?"checked":""}> Youth sizes</label><label><input type="checkbox" id="pr-a-${i}" ${p.adult?"checked":""}> Adult sizes</label><label><input type="checkbox" id="pr-p-${i}" ${p.personalize?"checked":""}> Name &amp; number</label></div>
   <div class="formgrid">${f("pr-nf-"+i,"Name fee",p.nameFee,"number",'min="0" step="0.5"')}${f("pr-uf-"+i,"Number fee",p.numberFee,"number",'min="0" step="0.5"')}</div>
   <div><button type="button" class="back" data-rmprod="${i}">Remove item</button></div></div></div>`).join(""):`<div class="note">Add the items this team can order.</div>`}</div>
   <div class="err" id="edErr" hidden></div>
   <div class="row"><button class="btn gold" type="submit">Save store</button>${storeById(s.id)?`<button type="button" class="btn ghost" data-archive>${s.archived?"Show in shop":"Hide from shop"}</button>`:""}</div>
   </form>`;
 }
+function sanmarBox(p,i){
+  const st=(p.sanmarStyle||"").toUpperCase(),r=S.sanmar[st];
+  const btn=`<button type="button" class="btn ghost sm" data-sanmar="${i}">${r&&!r.error?"Check SanMar again":"Get from SanMar"}</button>`;
+  if(!r||r.loading)return`<div class="row">${r?.loading?`<span class="note">Checking SanMar…</span>`:btn}</div>`;
+  if(r.error)return`<div class="row">${btn}</div><div class="note">${esc(r.error)}</div>`;
+  const cur=r.colors.find(c=>c.color.toLowerCase()===(p.sanmarColor||"").toLowerCase());
+  const range=c=>c.cost==null?"no price":c.costMax&&c.costMax>c.cost?`${money(c.cost)}–${money(c.costMax)}`:money(c.cost);
+  return`<div class="note">${esc(r.title||r.style)}${r.status&&!/^(active|regular|new)$/i.test(r.status)?` · <strong>${esc(r.status)}</strong>`:""}</div>
+  <label><span class="lbl">SanMar color (fills color, cost and photo)</span><select id="pr-smc-${i}"><option value="">Pick a color…</option>${r.colors.map(c=>`<option value="${esc(c.color)}" ${cur===c?"selected":""}>${esc(c.color)} · ${range(c)}</option>`).join("")}</select></label>
+  ${cur?`<div class="note">Sizes: ${cur.sizes.map(z=>esc(z.size)).join(", ")}${cur.costMax>cur.cost?`. Cost shown is the lowest; bigger sizes cost up to ${money(cur.costMax)}.`:""}</div>`:""}
+  <div class="row">${btn}<span class="note">Checked ${new Date(r.checkedAt).toLocaleDateString()}</span></div>`;
+}
+const SANMAR_ERR={sanmar_not_configured:"The SanMar login isn't set up in Vercel yet, so the store can't look up SanMar styles.",sanmar_login_failed:"SanMar didn't accept the login saved in Vercel.",style_not_found:"SanMar doesn't have that style number.",sanmar_unreachable:"SanMar didn't answer. Try again in a minute.",admins_only:"Sign in as a store admin first.",missing_style:"Type a SanMar style number first, like PC54."};
+async function sanmarLookup(i,refresh){
+  readEditor();const p=S.editing.products[i],st=(p.sanmarStyle||"").toUpperCase();
+  if(!st){toast(SANMAR_ERR.missing_style);return}
+  S.sanmar[st]={loading:true};render();
+  try{const {data:{session}}=await sb.auth.getSession();
+    const r=await fetch(`/api/sanmar-lookup?style=${encodeURIComponent(st)}${refresh?"&refresh=1":""}`,{headers:{Authorization:"Bearer "+(session?.access_token||"")}});
+    const j=await r.json().catch(()=>({}));
+    S.sanmar[st]=r.ok?j:{error:SANMAR_ERR[j.error]||"Couldn't reach SanMar. Try again."};
+    if(r.ok&&p.sanmarColor){const c=j.colors.find(x=>x.color.toLowerCase()===p.sanmarColor.toLowerCase());if(c)applySanmarColor(p,c)}
+  }catch{S.sanmar[st]={error:"Couldn't reach SanMar. Check your connection and try again."}}
+  render();
+}
+function applySanmarColor(p,c){p.sanmarColor=c.color;if(c.cost!=null)p.cost=c.cost;if(c.image&&(!p.photo||p.photoFromSanmar)){p.photo=c.image;p.photoFromSanmar=true}}
 function readEditor(){
   const s=S.editing,g=id=>$("#"+id),v=id=>g(id)?.value??"",n=id=>Number(v(id))||0,c=id=>!!g(id)?.checked;
   Object.assign(s,{name:v("e-name").trim(),season:v("e-season").trim(),color:v("e-color"),color2:v("e-color2"),opens:v("e-opens"),closes:v("e-closes"),fundraiserPct:n("e-fund"),payMode:v("e-pay"),payLink:v("e-paylink").trim(),pickup:c("e-pickup"),ship:c("e-ship"),pickupNote:v("e-pnote"),shipFee:n("e-sfee")});
@@ -643,7 +669,8 @@ function bindAdmin(){
     else if(d.edit){S.editing=JSON.parse(JSON.stringify(storeById(d.edit)));render()}
     else if("cancel" in d){S.editing=null;render()}
     else if("addprod" in d){readEditor();S.editing.products.push(blankProduct());render()}
-    else if(d.rmphoto){readEditor();delete S.editing.products[+d.rmphoto].photo;render()}
+    else if(d.rmphoto){readEditor();delete S.editing.products[+d.rmphoto].photo;delete S.editing.products[+d.rmphoto].photoFromSanmar;render()}
+    else if(d.sanmar){const i=+d.sanmar,st=(S.editing.products[i]?.sanmarStyle||"").toUpperCase();await sanmarLookup(i,!!(S.sanmar[st]&&!S.sanmar[st].error))}
     else if(d.dup){const src=storeById(d.dup);const c=JSON.parse(JSON.stringify(src));c.id=rid("s-");delete c.slug;c.name=src.name+" (copy)";delete c.example;delete c.archived;c.products=(c.products||[]).map(p=>({...p,id:rid("p-")}));const t=new Date(),e2=new Date(Date.now()+14*864e5);c.opens=t.toISOString().slice(0,10);c.closes=e2.toISOString().slice(0,10);S.editing=c;render();scrollTo(0,0);toast("Copied. Change the name, logos and colors, then save.")}
     else if(d.rmprod){readEditor();S.editing.products.splice(+d.rmprod,1);render()}
     else if("archive" in d){readEditor();S.editing.archived=!S.editing.archived;await saveStore()}
@@ -657,6 +684,7 @@ function bindAdmin(){
   app.onchange=async e=>{const t=e.target;
     if(t.id==="brand-up"&&t.files?.[0]){toast("Uploading…");try{const u=await upload(t.files[0],"brand","brand/logo");const im=$("#brandLogo");im.hidden=false;$("#brandText").hidden=true;im.src=u+"?v="+Date.now();toast("Shop logo updated")}catch(x){toast("Couldn't upload the logo: "+(x.message||"try again"))}return}
     if(/^pr-photo-\d+$/.test(t.id)&&t.files?.[0]){readEditor();const i=+t.id.split("-")[2];      toast("Uploading…");try{S.editing.products[i].photo=await upload(t.files[0],S.editing.id);render();toast("Photo added")}catch{toast("Couldn't upload that photo. Try a JPG or PNG under 20 MB.")}return}
+    if(S.editing&&/^pr-smc-\d+$/.test(t.id)){readEditor();const i=+t.id.split("-")[2],p=S.editing.products[i],r=S.sanmar[(p.sanmarStyle||"").toUpperCase()],c=r?.colors?.find(x=>x.color===t.value);if(c){applySanmarColor(p,c);toast("Filled in from SanMar")}render();return}
     if(S.editing&&/^(pr-(gc|art|kind|p|sup)-\d+|e-color2?)$/.test(t.id)){readEditor();render();return}
     if((t.id==="e-logo"||t.id==="e-word")&&t.files?.[0]){readEditor();      toast("Uploading…");try{S.editing[t.id==="e-logo"?"logo":"wordmark"]=await upload(t.files[0],S.editing.id);render();toast("Logo added")}catch{toast("Couldn't upload that image. Try a PNG under 20 MB.")}return}
     if(t.dataset.stat){const o=allOrders().find(x=>x.id===t.dataset.stat);const {error}=await sb.from("orders").update({status:t.value}).eq("id",t.dataset.stat);if(error)toast("Couldn't update status");else{if(o)o.status=t.value;toast("Marked "+t.value)}}};
